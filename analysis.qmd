@@ -1,0 +1,138 @@
+---
+title: "Hidden Markov Models for Elk Movement"
+authors: "Franchesca Garcia & Nicole Yee"
+format: pdf
+editor: visual
+---
+
+```{r setup}
+
+library(moveHMM)
+library(tidyverse)
+
+elk <- read.csv("https://tdruiz-stat5710.share.connect.posit.cloud/data/elk-tracks.csv")
+
+# add step length and turning angle
+data <- prepData(elk, type = "UTM", coordNames = c("x", "y"))
+
+```
+
+In this analysis, we fit hidden Markov models on elk movement data in order to understand the underlying behavior. The data include between 159 and 218 daily northing and easting coordinates for each of four elk in Canada, tracked by GPS. The observed elk locations and paths are shown below. Each location is also described by its distance to water in meters (Morales et al.). We want to analyze these data in order to identify distinct patterns in the elk’s movement.
+
+```{r track map}
+
+p1 <- data |>
+  group_by(ID) |>
+  mutate(t = row_number()) |>
+  ggplot(aes(x = x, y = y, color = ID)) +
+  geom_path() +
+  geom_point() +
+  scale_color_manual(values = c("darkolivegreen","darkred", "darkorange4", "darkgoldenrod")) +
+  theme_bw() +
+  labs(x = "Easting",
+       y = "Northing")
+
+p1
+
+ggsave("track_map.png", plot = p1, width = 6, height = 4)
+
+
+```
+
+```{r model fit}
+
+# given state j: step ~ gamma(mean mu_j, sd sigma_j), plus a point mass at
+# zero for steps of length 0; angle ~ von Mises(mean m_j, concentration kappa_j)
+step_par0  <- c(mu = c(0.1, 1), sigma = c(0.1, 1), zeromass = c(0.01, 0.001))
+angle_par0 <- c(mean = c(pi, 0), kappa = c(1, 1))
+
+m2 <- fitHMM(data = data, nbStates = 2,
+             stepPar0 = step_par0, anglePar0 = angle_par0)
+m2
+
+```
+
+We fit a two-state hidden Markov model where the observed movements are dependent on latent behavioral states using the moveHMM package (v1.12; Michelot et al., 2016). We first convert the coordinate data into series of step lengths and turning angles. Step length is the Euclidean distance in kilometers between two consecutive observed locations. Turning angle is the change of direction in radians. We specify a Gamma mixture distribution for step length and a von Mises distribution for turning angle, each with parameters conditional on the behavioral state. That is, at latent state $j$, step length follows a Gamma distribution with parameters $\alpha_j$ and $\beta_j$. The Gamma distribution ensures that step lengths are non-negative, and we include a point mass at zero to account for the possibility that an elk does not move across days. At latent state $j$, turning angle follows a von Mises distribution with mean $m_j$ and concentration $\kappa_j$. The von Mises distribution describes circular data such as angles.
+
+```{r avg step length}
+m2$mle$stepPar
+```
+
+The average daily step length when an elk is in the first state, state 1, is 0.37 kilometers, given that it moved. The probability that an elk in this state does not move between two days is 0.002. The average daily step length when an elk is in the second state, state 2, is 3.25 kilometers, given that it moved. The probability that an elk in this state does not move between two days is 0.0000003. Thus, an elk tends to move further in state 2 than in state 1, and almost always moves some distance regardless of the state it is in.
+
+```{r directional persistence}
+m2$mle$anglePar
+```
+
+The average daily turning angle when an elk is in state 1 is -3 radians, or 171.89 degrees clockwise. This indicates low directional persistence in state 1. The average daily turning angle when an elk is in state 2 is 0.037 radians, or 1.72 degrees counterclockwise. This indicates high directional persistence in state 2. Thus, an elk tends to move in a more consistent direction in state 2 compared to state 1.
+
+```{r long-run share of time}
+
+# transition matrix: the off-diagonal entry in row i is plogis(beta for i -> j)
+b <- m2$mle$beta
+Gamma <- matrix(c(1 - plogis(b[1]), plogis(b[1]),
+                  plogis(b[2]), 1 - plogis(b[2])), 2, 2, byrow = TRUE)
+Gamma
+
+# long-run share of time in each state
+e <- eigen(t(Gamma))
+Re(e$vectors[, 1]) / sum(Re(e$vectors[, 1]))
+
+```
+
+In the long run, an elk spends 69% of its time in state 1 and 31% of its time in state 2.
+
+```{r expected visit length}
+# expected visit length, in fixes
+1 / (1 - diag(Gamma))
+```
+
+When in state 1, it is expected to remain there for 11.3 days before transitioning to state 2. When in state 2, it is expected to remain there for 5 days before transitioning to state 1.
+
+Based on the patterns in step length and turning angle, we believe that the latent states are consistent with foraging and traveling behaviors. While we do not have a ground truth to compare against, we can still speculate based on the behavioral context. We believe state 1 to represent foraging behavior, where the elk do not move far and turn around a lot, as if exploring their surroundings. We believe state 2 to represent traveling behavior, where the elk move far in a straight line, as if moving towards some destination.
+
+```{r model fit 2}
+
+# distance to water on the transition probabilities
+
+data$dist_water <- as.numeric(scale(data$dist_water))
+m2w <- fitHMM(data = data, nbStates = 2, stepPar0 = step_par0,
+              anglePar0 = angle_par0, formula = ~ dist_water)
+
+m2w
+
+```
+
+We fit another two-state hidden Markov model including distance to water as a covariate. The model specifications remain the same otherwise, but the transition probabilities now depend on this distance through a multinomial logit link.
+
+When we incorporate distance to water into the model, we learn that elk are more likely to forage, or less likely to travel, when they are further from water. This is evident in the long-run probabilities of each behavioral state across distances from water, as shown below. A one-meter increase in distance to water is associated with a multiplicative change of 0.69 in the odds of transitioning from foraging to traveling, or a multiplicative change of 2.88 in the odds of transitioning from traveling to foraging.
+
+```{r stat probs}
+
+dist_water <- data.frame(dist_water = as.numeric(unlist(data$dist_water)))
+stationary_probs <- stationary(m2w, covs = dist_water)
+
+results <- data.frame(
+  dist_water = dist_water$dist_water,
+  state1 = stationary_probs[, 1],
+  state2 = stationary_probs[, 2]
+)
+
+p2 <- ggplot(results, aes(x = dist_water)) +
+  geom_line(aes(y = state1, color = "State 1 (foraging)"), linewidth = 1) +
+  geom_line(aes(y = state2, color = "State 2 (traveling)"), linewidth = 1) +
+  labs(x = "Distance from Water (m)",
+       y = "Stationary State Probabilities",
+       color = "State") +
+  scale_y_continuous(limits = c(0, 1)) +
+  scale_color_manual(values = c("darkolivegreen", "darkgoldenrod3")) +
+  theme_minimal() +
+  theme(legend.position = "top") +
+  theme(legend.position = c(0.85, 0.5),
+        legend.background = element_blank())
+
+p2
+
+ggsave("stat_probs.png", plot = p2, width = 5, height = 2.5)
+
+```
