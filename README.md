@@ -26,7 +26,7 @@ In the long run, an elk spends 69% of its time in state 1 and 31% of its time in
 
 Based on the patterns in step length and turning angle, we believe that the latent states are consistent with foraging and traveling behaviors. While we do not have a ground truth to compare against, we can still speculate based on the behavioral context. We believe state 1 to represent foraging behavior, where the elk do not move far and turn around a lot, as if exploring their surroundings. We believe state 2 to represent traveling behavior, where the elk move far in a straight line, as if moving towards some destination.
 
-When we incorporate distance to water into the model, we learn that elk are more likely to forage, or less likely to travel, when they are further from water. This is evident in the long-run probabilities of each behavioral state across distances from water, as shown in Figure 2. A one-meter increase in distance to water is associated with a multiplicative change of 0.69 in the odds of transitioning from foraging to traveling, or a multiplicative change of 2.88 in the odds of transitioning from traveling to foraging.
+When we incorporate distance to water into the model, we learn that elk are more likely to forage, or less likely to travel, when they are further from water. This is evident in the long-run probabilities of each behavioral state across distances from water, as shown below. A one-meter increase in distance to water is associated with a multiplicative change of 0.69 in the odds of transitioning from foraging to traveling, or a multiplicative change of 2.88 in the odds of transitioning from traveling to foraging.
 
 <img src="stat_probs.png">
 
